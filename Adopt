@@ -1,4 +1,4 @@
-local Players, TweenService, UserInputService, ReplicatedStorage, HttpService =
+Local Players, TweenService, UserInputService, ReplicatedStorage, HttpService =
     game:GetService("Players"), game:GetService("TweenService"), game:GetService("UserInputService"), game:GetService("ReplicatedStorage"), game:GetService("HttpService")
 
 pcall(function() setthreadidentity(2) end)
@@ -470,8 +470,7 @@ end
 
 local function declineTradeByMe()
     if not mockState.active then return end
-    pcall(function() if TradeApp and TradeApp._render_message_in_trade_chat then TradeApp:_render_message_in_trade_chat(nil, "You declined the trade.", true) end end)
-    closeMockTradeSession("You declined the trade.", 3)
+    closeMockTradeSession(nil, nil)
 end
 
 local function declineTradeByPartner()
@@ -1034,12 +1033,20 @@ local function spawnRandomTierToInventory(tierList, minN, maxN)
     end
     pcall(function() setthreadidentity(8) end)
     refreshBackpackCounts()
-    showHint("Added " .. added .. " random tier pets to inventory!", 3)
 end
 
 local function addLivePetsToInventory()
     pcall(function() setthreadidentity(2) end)
     local count, seenKinds = 0, {}
+    local function spawnNormalEgg(kindId, kd)
+        for _ = 1, math.random(1, 4) do
+            local props = { age = 1, flyable = false, rideable = false, neon = false, mega_neon = false }
+            if math.random(1, 10) <= 2 then props.favorite = true end
+            if math.random(1, 10) <= 1 then props.locked = true end
+            writeInventoryBucket("pets", "LIVE_", kindId, (kd and kd.kind) or kindId, props, 990000 - count)
+            count += 1
+        end
+    end
     local function spawnPetByNameOrId(pName, forcedId, forcedData)
         local kindId, kd = forcedId, forcedData
         if not kindId and pName then kindId, kd = findPetKind(pName) end
@@ -1047,13 +1054,7 @@ local function addLivePetsToInventory()
         seenKinds[kindId] = true
 
         if isEggItem(kindId, kd) then
-            for _ = 1, math.random(1, 4) do
-                local props = { age = 1, flyable = false, rideable = false, neon = false, mega_neon = false }
-                if math.random(1, 10) <= 2 then props.favorite = true end
-                if math.random(1, 10) <= 1 then props.locked = true end
-                writeInventoryBucket("pets", "LIVE_", kindId, (kd and kd.kind) or kindId, props, 990000 - count)
-                count += 1
-            end
+            spawnNormalEgg(kindId, kd)
             return
         end
 
@@ -1073,15 +1074,21 @@ local function addLivePetsToInventory()
     for id, item in pairs((InventoryDB and InventoryDB.pets) or {}) do
         if type(item) == "table" and item.name then
             local price = getItemPrice(item)
-            if price >= 2 and price <= 40 then spawnPetByNameOrId(item.name, id, item) end
+            if isEggItem(id, item) and price >= 2 then
+                if not seenKinds[id] then
+                    seenKinds[id] = true
+                    spawnNormalEgg(id, item)
+                end
+            elseif price >= 2 and price <= 40 then
+                spawnPetByNameOrId(item.name, id, item)
+            end
         end
     end
     pcall(function() setthreadidentity(8) end)
     refreshBackpackCounts()
-    showHint("Spawned " .. count .. " live pets (eggs normal only)!", 4)
 end
 
-local function addFilteredCategoryToInventory(cat, prefix, pool, minQty, maxQty, hintText)
+local function addFilteredCategoryToInventory(cat, prefix, pool, minQty, maxQty)
     pcall(function() setthreadidentity(2) end)
     local count = 0
     for _, entry in ipairs(pool) do
@@ -1095,11 +1102,10 @@ local function addFilteredCategoryToInventory(cat, prefix, pool, minQty, maxQty,
     end
     pcall(function() setthreadidentity(8) end)
     refreshBackpackCounts()
-    showHint(string.format(hintText, count), 3)
 end
 
-local function addValuableFoodToInventory() addFilteredCategoryToInventory("food", "FOOD_", getFoodFrom1Currency(), 1, 3, "Added %d food items (1+, no baits or punch cocktails)!") end
-local function addToysToInventory() addFilteredCategoryToInventory("toys", "TOY_", getToysFrom30Currency(), 1, 1, "Added %d toys (30+ currency)!") end
+local function addValuableFoodToInventory() addFilteredCategoryToInventory("food", "FOOD_", getFoodFrom1Currency(), 1, 3) end
+local function addToysToInventory() addFilteredCategoryToInventory("toys", "TOY_", getToysFrom30Currency(), 1, 1) end
 
 -- ==================== СПИННЕР ====================
 local _spinnerReady = nil
@@ -1224,7 +1230,7 @@ local function initSpinner()
                 local rt = rb and rb:FindFirstChild("RewardText"); if rt then rt.Text = "WINNER" end
             end
             task.wait(1.0); main.Visible = false
-            if winPet then task.spawn(function() pcall(function() showHint("🎉 You won a " .. winPet.name .. "!", 4) end); if winPet.props then pcall(function() addPetToMySide(winPet.name, winPet.props) end) end end) end
+            if winPet then task.spawn(function() if winPet.props then pcall(function() addPetToMySide(winPet.name, winPet.props) end) end end) end
             task.wait(0.25); main.Visible, strip.Position = false, UDim2.new(0, 0, 0, 0); resetSpinBtn()
         end)
     end)
@@ -1442,7 +1448,7 @@ unaccBtn.MouseButton1Click:Connect(function()
     end
 end)
 
-Btn(PageTrade, "Decline Trade", C.DRed, declineTradeByMe)
+Btn(PageTrade, "Decline Trade", C.DRed, declineTradeByPartner)
 Btn(PageTrade, "Remove All Items From Partner", C.DRed, removeAllItemsFromPartner)
 
 InpToggle(PageTrade, "Spectators Count", tostring(CONFIG.SPECTATOR_COUNT), "AUTO: ON", "AUTO: OFF", C.DGrn, C.DRed, CONFIG.SPECTATOR_AUTO,
