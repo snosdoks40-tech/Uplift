@@ -140,6 +140,16 @@ local CHAT_MSGS = {
 
 local USELESS_NAMES = { "RGB", "Partner Inc Access", "Friend Badge", "add desired pet", "M/N/F/R/FG", "Enter Pet Name..." }
 
+-- ==================== ПРОВЕРКА НА ЯЙЦО ====================
+local function isEggItem(id, item)
+    if type(item) == "table" and (item.is_egg == true or item.egg == true) then return true end
+    local n = tostring(item and item.name or ""):lower()
+    local i = tostring(id or ""):lower()
+    local k = tostring(item and item.kind or ""):lower()
+    if n:find("egg", 1, true) or i:find("egg", 1, true) or k:find("egg", 1, true) then return true end
+    return false
+end
+
 -- ==================== UI ХЕЛПЕРЫ ====================
 local function mk(c, p, t)
     local o = Instance.new(c)
@@ -422,7 +432,7 @@ local function pickFallbackInventoryItem()
     return nil
 end
 
--- ==================== ТАЙМИНГИ ВТОРОГО ТРЕЙДА И УДАЛЕНИЕ ПРЕДМЕТОВ ПАРТНЁРА ====================
+-- ==================== ТАЙМИНГИ ВТОРОГО ТРЕЙДА И ЗАВЕРШЕНИЕ / ОТМЕНА ====================
 local function isPetTradeItem(item)
     if type(item) ~= "table" then return false end
     if item.category == "pets" then return true end
@@ -458,6 +468,12 @@ local function closeMockTradeSession(hintText, dur)
     if hintText then showHint(hintText, dur or 3) end
 end
 
+local function declineTradeByMe()
+    if not mockState.active then return end
+    pcall(function() if TradeApp and TradeApp._render_message_in_trade_chat then TradeApp:_render_message_in_trade_chat(nil, "You declined the trade.", true) end end)
+    closeMockTradeSession("You declined the trade.", 3)
+end
+
 local function declineTradeByPartner()
     if not mockState.active then return end
     local partnerLabel = (mockState.trade and mockState.trade.recipient_offer and mockState.trade.recipient_offer.player_name) or CONFIG.PARTNER_NAME or "Partner"
@@ -489,10 +505,11 @@ local PET_VARIANTS = {
 local function makeMockPetItem(petName)
     local kindId, kd = findPetKind(petName)
     if not kindId then return nil end
-    local v = PET_VARIANTS[math.random(1, #PET_VARIANTS)]
+    local egg = isEggItem(kindId, kd)
+    local v = egg and { f = false, r = false, n = false, m = false } or PET_VARIANTS[math.random(1, #PET_VARIANTS)]
     return {
         unique = fastUid("HIST_"), category = "pets", id = kindId, kind = (kd and kd.kind) or kindId,
-        properties = { age = 6, flyable = v.f, rideable = v.r, neon = v.n, mega_neon = v.m, licensed = true, has_trade_license = true },
+        properties = { age = egg and 1 or 6, flyable = v.f, rideable = v.r, neon = v.n, mega_neon = v.m, licensed = true, has_trade_license = true },
     }
 end
 
@@ -849,7 +866,7 @@ local function hookTradeFunctions()
         elseif mockState.originalFunctions._on_unaccept_pressed then return mockState.originalFunctions._on_unaccept_pressed(self) end
     end
     TradeApp._decline_trade = function(self)
-        if mockState.active then declineTradeByPartner() elseif mockState.originalFunctions._decline_trade then return mockState.originalFunctions._decline_trade(self) end
+        if mockState.active then declineTradeByMe() elseif mockState.originalFunctions._decline_trade then return mockState.originalFunctions._decline_trade(self) end
     end
 end
 hookTradeFunctions()
@@ -879,7 +896,10 @@ if RouterClient and RouterClient.get then
                     local items = {}
                     for _ = 1, 6 do
                         local kindId, kd = findPetKind(HIGH_TIER[math.random(1, #HIGH_TIER)])
-                        if kindId then table.insert(items, { unique = fastUid("DREAM_"), category = "pets", id = kindId, kind = (kd and kd.kind) or kindId, properties = { age = 6, mega_neon = true, flyable = true, rideable = true } }) end
+                        if kindId then
+                            local egg = isEggItem(kindId, kd)
+                            table.insert(items, { unique = fastUid("DREAM_"), category = "pets", id = kindId, kind = (kd and kd.kind) or kindId, properties = { age = egg and 1 or 6, mega_neon = not egg, flyable = not egg, rideable = not egg } })
+                        end
                     end
                     return {
                         user_id = targetId or CONFIG.PARTNER_USER_ID, player_name = CONFIG.PARTNER_NAME, display_name = CONFIG.PARTNER_NAME,
@@ -937,8 +957,15 @@ local function addPetToPartnerOffer(petName)
         task.wait(math.random(7, 13) / 10)
         if not mockState.active or not mockState.trade then clearPartnerBusy(); return end
         addCounter += 1
-        local props, r = { age = 6, xp = 0, rp_name = "", flyable = true, rideable = true }, math.random(1, 4)
-        if r == 1 then props.neon = true elseif r == 2 then props.mega_neon = true end
+        local egg = isEggItem(kindId, kd)
+        local props
+        if egg then
+            props = { age = 1, xp = 0, rp_name = "", flyable = false, rideable = false, neon = false, mega_neon = false }
+        else
+            props = { age = 6, xp = 0, rp_name = "", flyable = true, rideable = true }
+            local r = math.random(1, 4)
+            if r == 1 then props.neon = true elseif r == 2 then props.mega_neon = true end
+        end
         if math.random(1, 10) <= 3 then props.favorite = true end
         if math.random(1, 10) <= 2 then props.locked = true end
         pushPartnerOfferItem({
@@ -990,8 +1017,15 @@ local function spawnRandomTierToInventory(tierList, minN, maxN)
     for _ = 1, count do
         local kindId, kd = findPetKind(tierList[math.random(1, #tierList)])
         if kindId then
-            local props, roll = { age = 6, flyable = math.random(1, 2) == 1, rideable = math.random(1, 2) == 1, neon = false, mega_neon = false }, math.random(1, 6)
-            if roll == 1 then props.mega_neon = true elseif roll == 2 then props.neon = true end
+            local egg = isEggItem(kindId, kd)
+            local props
+            if egg then
+                props = { age = 1, flyable = false, rideable = false, neon = false, mega_neon = false }
+            else
+                props = { age = 6, flyable = math.random(1, 2) == 1, rideable = math.random(1, 2) == 1, neon = false, mega_neon = false }
+                local roll = math.random(1, 6)
+                if roll == 1 then props.mega_neon = true elseif roll == 2 then props.neon = true end
+            end
             if math.random(1, 5) == 1 then props.favorite = true end
             if math.random(1, 10) == 1 then props.locked = true end
             writeInventoryBucket("pets", "RND_", kindId, (kd and kd.kind) or kindId, props, 990000 - added)
@@ -1011,6 +1045,18 @@ local function addLivePetsToInventory()
         if not kindId and pName then kindId, kd = findPetKind(pName) end
         if not kindId or seenKinds[kindId] then return end
         seenKinds[kindId] = true
+
+        if isEggItem(kindId, kd) then
+            for _ = 1, math.random(1, 4) do
+                local props = { age = 1, flyable = false, rideable = false, neon = false, mega_neon = false }
+                if math.random(1, 10) <= 2 then props.favorite = true end
+                if math.random(1, 10) <= 1 then props.locked = true end
+                writeInventoryBucket("pets", "LIVE_", kindId, (kd and kd.kind) or kindId, props, 990000 - count)
+                count += 1
+            end
+            return
+        end
+
         for _, v in ipairs(PET_VARIANTS) do
             for _ = 1, math.random(1, 4) do
                 local props = { age = 6, flyable = v.f, rideable = v.r, neon = v.n, mega_neon = v.m }
@@ -1032,7 +1078,7 @@ local function addLivePetsToInventory()
     end
     pcall(function() setthreadidentity(8) end)
     refreshBackpackCounts()
-    showHint("Spawned " .. count .. " live pets (Preppy, Exotic, 2-40 currency)!", 4)
+    showHint("Spawned " .. count .. " live pets (eggs normal only)!", 4)
 end
 
 local function addFilteredCategoryToInventory(cat, prefix, pool, minQty, maxQty, hintText)
@@ -1099,9 +1145,10 @@ local function initSpinner()
         if not mockState.active or not mockState.trade or not TradeApp or not tostring(mockState.trade.trade_id or ""):find("MOCK_") or #mockState.trade.sender_offer.items >= 18 then return false end
         local kindId, kd = findPetKind(petName)
         if not kindId then return false end
+        local egg = isEggItem(kindId, kd)
         table.insert(mockState.trade.sender_offer.items, {
             category = "pets", kind = (kd and kd.kind) or kindId, id = kindId, unique = fastUid("SPIN_"), newness_order = math.random(100000, 999999),
-            typechecked = true, properties = { flyable = props.flyable, rideable = props.rideable, neon = props.neon, mega_neon = props.mega_neon, age = 1 },
+            typechecked = true, properties = egg and { flyable = false, rideable = false, neon = false, mega_neon = false, age = 1 } or { flyable = props.flyable, rideable = props.rideable, neon = props.neon, mega_neon = props.mega_neon, age = 1 },
             has_trade_license = true, trade_license = true,
         })
         mockState.trade.sender_has_trade_license, mockState.trade.recipient_has_trade_license = true, true
@@ -1395,12 +1442,8 @@ unaccBtn.MouseButton1Click:Connect(function()
     end
 end)
 
-Btn(PageTrade, "Decline Trade", C.DRed, declineTradeByPartner)
+Btn(PageTrade, "Decline Trade", C.DRed, declineTradeByMe)
 Btn(PageTrade, "Remove All Items From Partner", C.DRed, removeAllItemsFromPartner)
-Btn(PageTrade, "Block Player", C.DRed, function()
-    if CONFIG.PARTNER_USER_ID ~= 0 then pcall(function() Players:BlockPlayer(CONFIG.PARTNER_USER_ID) end) end
-    if mockState.active then declineTradeByPartner() end
-end)
 
 InpToggle(PageTrade, "Spectators Count", tostring(CONFIG.SPECTATOR_COUNT), "AUTO: ON", "AUTO: OFF", C.DGrn, C.DRed, CONFIG.SPECTATOR_AUTO,
     function(txt) local n = tonumber(txt); if n and n >= 0 then CONFIG.SPECTATOR_COUNT = math.floor(n); applySpectatorCountNow() end end,
